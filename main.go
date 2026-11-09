@@ -3,21 +3,22 @@ package main
 import (
 	"log"
 	"net/http"
+	"sync/atomic"
 	"time"
 )
 
-type requestRouter struct{}
-
-type Srver struct {
-	Addr    string
-	Handler http.Handler
+type apiConfig struct {
+	fileserverHits atomic.Int32
 }
 
-func (requestRouter) ServeHTTP(http.ResponseWriter, *http.Request) {}
-
 func main() {
+	cfg := &apiConfig{}
 	mux := http.NewServeMux()
-	mux.Handle("/", http.FileServer(http.Dir("./")))
+	mux.Handle("/app/", http.StripPrefix("/app", cfg.middlewareMetricsInc(http.FileServer(http.Dir("./")))))
+	mux.HandleFunc("/healthz", readinessEndpoint)
+	mux.HandleFunc("/metrics", cfg.reqCount)
+
+	mux.HandleFunc("/reset", cfg.reqReset)
 
 	s := &http.Server{
 		Addr:         ":8080",
