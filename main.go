@@ -1,14 +1,22 @@
 package main
 
 import (
+	"database/sql"
 	"log"
 	"net/http"
+	"os"
 	"sync/atomic"
 	"time"
+
+	"github.com/joho/godotenv"
+	_ "github.com/lib/pq"
+	"github.com/refugee8888/freddy/internal/database"
 )
 
 type apiConfig struct {
 	fileserverHits atomic.Int32
+
+	dbQueries *database.Queries
 }
 
 type chirpMessage struct {
@@ -16,7 +24,14 @@ type chirpMessage struct {
 }
 
 func main() {
-	cfg := &apiConfig{}
+	godotenv.Load()
+	dbURL := os.Getenv("DB_URL")
+	db, err := sql.Open("postgres", dbURL)
+	if err != nil {
+		return
+	}
+	dbQueries := database.New(db)
+	cfg := &apiConfig{dbQueries: dbQueries}
 	msg := &chirpMessage{}
 	mux := http.NewServeMux()
 	mux.Handle("/app/", http.StripPrefix("/app", cfg.middlewareMetricsInc(http.FileServer(http.Dir("./")))))
