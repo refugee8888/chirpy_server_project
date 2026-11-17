@@ -72,6 +72,44 @@ func profaneCheck(msg string) string {
 	return result
 }
 
+func (cfg *apiConfig) handlerCreateUser(w http.ResponseWriter, r *http.Request) {
+	type parameters struct {
+		Email string `json:"email"`
+	}
+	decoder := json.NewDecoder(r.Body)
+	param := parameters{}
+	err := decoder.Decode(&param)
+	if err != nil {
+		log.Printf("Error decoding parameters: %s", err)
+		w.WriteHeader(500)
+		return
+
+	}
+	statusCode := 201
+	user, err := cfg.dbQueries.CreateUser(r.Context(), param.Email)
+	if err != nil {
+		log.Printf("Cannot create user: %s", err)
+		w.WriteHeader(400)
+		return
+	} else {
+		log.Println("User created")
+	}
+	data, err := json.Marshal(User{
+		ID:        user.ID,
+		CreatedAt: user.CreatedAt,
+		UpdatedAt: user.UpdatedAt,
+		Email:     user.Email,
+	})
+	if err != nil {
+		log.Printf("Error marshalling JSON: %s", err)
+		w.WriteHeader(500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	w.Write(data)
+}
+
 func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cfg.fileserverHits.Add(1)
@@ -93,7 +131,13 @@ func (cfg *apiConfig) reqCount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (cfg *apiConfig) reqReset(w http.ResponseWriter, r *http.Request) {
+	if cfg.Platform != "dev" {
+		w.WriteHeader(403)
+		return
+	}
 	cfg.fileserverHits.Store(0)
+	cfg.dbQueries.DeleteUsers(r.Context())
+
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(200)
 }
