@@ -22,10 +22,6 @@ type apiConfig struct {
 	Platform  string
 }
 
-type chirpMessage struct {
-	Body string
-}
-
 type User struct {
 	ID        uuid.UUID `json:"id"`
 	CreatedAt time.Time `json:"created_at"`
@@ -45,7 +41,6 @@ func main() {
 	dbQueries := database.New(db)
 	platform := os.Getenv("PLATFORM")
 	cfg := &apiConfig{dbQueries: dbQueries, Platform: platform}
-	msg := &chirpMessage{}
 	mux := http.NewServeMux()
 	mux.Handle("/app/", http.StripPrefix("/app", cfg.middlewareMetricsInc(http.FileServer(http.Dir("./")))))
 	mux.HandleFunc("GET /api/healthz", readinessEndpoint)
@@ -53,7 +48,7 @@ func main() {
 
 	mux.HandleFunc("POST /admin/reset", cfg.reqReset)
 
-	mux.HandleFunc("POST /api/validate_chirp", msg.validateChirp)
+	mux.HandleFunc("POST /api/chirps", cfg.postChirp)
 	mux.HandleFunc("POST /api/users", cfg.handlerCreateUser)
 
 	s := &http.Server{

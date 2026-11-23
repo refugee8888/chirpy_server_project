@@ -6,6 +6,10 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/refugee8888/freddy/internal/database"
 )
 
 func readinessEndpoint(w http.ResponseWriter, r *http.Request) {
@@ -16,44 +20,64 @@ func readinessEndpoint(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (msg *chirpMessage) validateChirp(w http.ResponseWriter, r *http.Request) {
-	type Chirp struct {
-		Message string `json:"body"`
+func (cfg *apiConfig) postChirp(w http.ResponseWriter, r *http.Request) {
+	type sendChirp struct {
+		Message string    `json:"body"`
+		UserId  uuid.UUID `json:"user_id"`
 	}
-	type validateThisChirp struct {
-		Error       string `json:"error"`
-		CleanedBody string `json:"cleaned_body"`
-	}
-	statusCode := 200
+
+	statusCode := 201
 	decoder := json.NewDecoder(r.Body)
-	params := Chirp{}
+	params := sendChirp{}
 	err := decoder.Decode(&params)
 	if err != nil {
 		log.Printf("Error decoding parameters: %s", err)
 		w.WriteHeader(500)
 		return
 	}
-	validate := validateThisChirp{}
 	if len(params.Message) > 140 {
 		statusCode = 400
-		validate.Error = fmt.Sprintf("Chirp is too long")
+		w.WriteHeader(statusCode)
+		log.Println("Chirp is too long")
+		return
 
 	} else if len(params.Message) == 0 {
 		statusCode = 400
-		validate.Error = fmt.Sprintf("Chirp can't be empty")
-	} else {
-		validate.CleanedBody = profaneCheck(params.Message)
+		w.WriteHeader(statusCode)
+		log.Println("Chirp is too long")
+		return
+	}
+	cleaned := profaneCheck(params.Message)
+
+	chirp, err := cfg.dbQueries.CreateChirp(r.Context(), database.CreateChirpParams{cleaned, params.UserId})
+	if err != nil {
+		w.WriteHeader(500)
+
+		return
+	}
+	type structChirp struct {
+		ID        uuid.UUID `json:"id"`
+		CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Body      string    `json:"body"`
+		UserID    uuid.UUID `json:"user_id"`
 	}
 
-	data, err := json.Marshal(validate)
+	chirpData, err := json.Marshal(structChirp{
+		ID:        chirp.ID,
+		CreatedAt: chirp.CreatedAt,
+		UpdatedAt: chirp.UpdatedAt,
+		Body:      chirp.Body,
+		UserID:    chirp.UserID,
+	})
 	if err != nil {
-		log.Printf("Error marshalling JSON: %s", err)
+		log.Println("Error marshalling JSON: %s", err)
 		w.WriteHeader(500)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
-	w.Write(data)
+	w.Write(chirpData)
 }
 
 func profaneCheck(msg string) string {
