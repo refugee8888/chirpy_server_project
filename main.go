@@ -50,6 +50,7 @@ func main() {
 
 	mux.HandleFunc("POST /api/chirps", cfg.postChirp)
 	mux.HandleFunc("POST /api/users", cfg.handlerCreateUser)
+	mux.HandleFunc("GET /api/chirps", cfg.getChirps)
 
 	s := &http.Server{
 		Addr:         ":8080",

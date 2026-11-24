@@ -80,6 +80,41 @@ func (cfg *apiConfig) postChirp(w http.ResponseWriter, r *http.Request) {
 	w.Write(chirpData)
 }
 
+func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
+	statusCode := 200
+	type structChirp struct {
+		ID        uuid.UUID `json:"id"`
+		CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Body      string    `json:"body"`
+		UserID    uuid.UUID `json:"user_id"`
+	}
+	chirpsHolder := make([]structChirp, 0)
+	allChirps, err := cfg.dbQueries.GetChirps(r.Context())
+	if err != nil {
+		log.Println("Failed to retrieve chirs: %s", err)
+		w.WriteHeader(400)
+		return
+	}
+
+	for _, v := range allChirps {
+		chirpsHolder = append(chirpsHolder, structChirp{
+			ID: v.ID, CreatedAt: v.CreatedAt,
+			UpdatedAt: v.UpdatedAt, Body: v.Body, UserID: v.UserID,
+		})
+	}
+
+	data, err := json.Marshal(chirpsHolder)
+	if err != nil {
+		log.Println("Error marshalling JSON: %s", err)
+		w.WriteHeader(400)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	w.Write(data)
+}
+
 func profaneCheck(msg string) string {
 	replace := "****"
 	wordList := strings.Split(msg, " ")
