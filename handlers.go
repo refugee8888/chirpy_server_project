@@ -44,7 +44,7 @@ func (cfg *apiConfig) postChirp(w http.ResponseWriter, r *http.Request) {
 	} else if len(params.Message) == 0 {
 		statusCode = 400
 		w.WriteHeader(statusCode)
-		log.Println("Chirp is too long")
+		log.Printf("Chirp is too long")
 		return
 	}
 	cleaned := profaneCheck(params.Message)
@@ -71,7 +71,7 @@ func (cfg *apiConfig) postChirp(w http.ResponseWriter, r *http.Request) {
 		UserID:    chirp.UserID,
 	})
 	if err != nil {
-		log.Println("Error marshalling JSON: %s", err)
+		log.Printf("Error marshalling JSON: %s", err)
 		w.WriteHeader(500)
 		return
 	}
@@ -92,7 +92,7 @@ func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
 	chirpsHolder := make([]structChirp, 0)
 	allChirps, err := cfg.dbQueries.GetChirps(r.Context())
 	if err != nil {
-		log.Println("Failed to retrieve chirs: %s", err)
+		log.Printf("Failed to retrieve chirs: %s", err)
 		w.WriteHeader(400)
 		return
 	}
@@ -112,6 +112,45 @@ func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
+	w.Write(data)
+}
+
+func (cfg *apiConfig) getChirp(w http.ResponseWriter, r *http.Request) {
+	statusCode := 200
+	idString := r.PathValue("chirpID")
+	getUUID, err := uuid.Parse(idString)
+	if err != nil {
+		log.Printf("Invalid value: %s", err)
+		w.WriteHeader(404)
+		return
+	}
+	type structChirp struct {
+		ID        uuid.UUID `json:"id"`
+		CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Body      string    `json:"body"`
+		UserID    uuid.UUID `json:"user_id"`
+	}
+	chirpGet, err := cfg.dbQueries.GetChirp(r.Context(), getUUID)
+	if err != nil {
+		log.Printf("Chirp not found: %s", err)
+		w.WriteHeader(404)
+		return
+	}
+	data, err := json.Marshal(structChirp{
+		ID:        chirpGet.ID,
+		CreatedAt: chirpGet.CreatedAt,
+		UpdatedAt: chirpGet.UpdatedAt,
+		Body:      chirpGet.Body,
+		UserID:    chirpGet.UserID,
+	})
+	if err != nil {
+		log.Printf("Error encoding chirp json: %s", err)
+		w.WriteHeader(400)
+		return
+	}
+	w.WriteHeader(statusCode)
+	w.Header().Set("Content-Type", "application/json")
 	w.Write(data)
 }
 
