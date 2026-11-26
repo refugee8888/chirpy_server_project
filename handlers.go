@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/refugee8888/freddy/internal/auth"
 	"github.com/refugee8888/freddy/internal/database"
 )
 
@@ -106,7 +107,7 @@ func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
 
 	data, err := json.Marshal(chirpsHolder)
 	if err != nil {
-		log.Println("Error marshalling JSON: %s", err)
+		log.Printf("Error marshalling JSON: %s", err)
 		w.WriteHeader(400)
 		return
 	}
@@ -172,10 +173,12 @@ func profaneCheck(msg string) string {
 
 func (cfg *apiConfig) handlerCreateUser(w http.ResponseWriter, r *http.Request) {
 	type parameters struct {
-		Email string `json:"email"`
+		Password string `json:"password"`
+		Email    string `json:"email"`
 	}
 	decoder := json.NewDecoder(r.Body)
 	param := parameters{}
+
 	err := decoder.Decode(&param)
 	if err != nil {
 		log.Printf("Error decoding parameters: %s", err)
@@ -183,8 +186,14 @@ func (cfg *apiConfig) handlerCreateUser(w http.ResponseWriter, r *http.Request) 
 		return
 
 	}
+	hashed, err := auth.HashPassword(param.Password)
+	if err != nil {
+		log.Printf("Password encryption error: %s", err)
+		w.WriteHeader(400)
+		return
+	}
 	statusCode := 201
-	user, err := cfg.dbQueries.CreateUser(r.Context(), param.Email)
+	user, err := cfg.dbQueries.CreateUser(r.Context(), database.CreateUserParams{param.Email, hashed})
 	if err != nil {
 		log.Printf("Cannot create user: %s", err)
 		w.WriteHeader(400)
@@ -206,6 +215,64 @@ func (cfg *apiConfig) handlerCreateUser(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 	w.Write(data)
+}
+
+func (cfg *apiConfig) handlerLoginUser(w http.ResponseWriter, r *http.Request) {
+	type parameters struct {
+		Password string `json:"password"`
+		Email    string `json:"email"`
+	}
+	decoder := json.NewDecoder(r.Body)
+	param := parameters{}
+
+	err := decoder.Decode(&param)
+	if err != nil {
+		log.Printf("Error decoding parameters: %s", err)
+		w.WriteHeader(500)
+		return
+
+	}
+	if err != nil {
+		log.Printf("Password encryption error: %s", err)
+		w.WriteHeader(400)
+		return
+	}
+	statusCode := 200
+	user, err := cfg.dbQueries.LoginUserByEmail(r.Context(), param.Email)
+	if err != nil {
+		log.Printf("Cannot retrieve user: %s", err)
+		w.WriteHeader(400)
+		return
+	}
+	checked, err := auth.CheckPasswordHash(param.Password, user.HashedPassword)
+	if err != nil {
+		log.Printf("Password checker failed: %s", err)
+		w.WriteHeader(401)
+		return
+
+	}
+	if checked {
+
+		data, err := json.Marshal(User{
+			ID:        user.ID,
+			CreatedAt: user.CreatedAt,
+			UpdatedAt: user.UpdatedAt,
+			Email:     user.Email,
+		})
+		if err != nil {
+			log.Printf("Error marshalling JSON: %s", err)
+			w.WriteHeader(500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(statusCode)
+		w.Write(data)
+	} else {
+
+		log.Println("Unauthorized access")
+		w.WriteHeader(401)
+		return
+	}
 }
 
 func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
