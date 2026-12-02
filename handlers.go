@@ -218,10 +218,11 @@ func (cfg *apiConfig) handlerCreateUser(w http.ResponseWriter, r *http.Request) 
 		log.Println("User created")
 	}
 	data, err := json.Marshal(User{
-		ID:        user.ID,
-		CreatedAt: user.CreatedAt,
-		UpdatedAt: user.UpdatedAt,
-		Email:     user.Email,
+		ID:          user.ID,
+		CreatedAt:   user.CreatedAt,
+		UpdatedAt:   user.UpdatedAt,
+		Email:       user.Email,
+		IsChirpyRed: user.IsChirpyRed,
 	})
 	if err != nil {
 		log.Printf("Error marshalling JSON: %s", err)
@@ -283,6 +284,7 @@ func (cfg *apiConfig) handlerLoginUser(w http.ResponseWriter, r *http.Request) {
 			Email:        user.Email,
 			Token:        token,
 			RefreshToken: refreshToken.Token,
+			IsChirpyRed:  user.IsChirpyRed,
 		})
 		if err != nil {
 			log.Printf("Error marshalling JSON: %s", err)
@@ -356,11 +358,159 @@ func (cfg *apiConfig) postRevoke(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(statusCode)
 }
 
+func (cfg *apiConfig) putUserEmailAndPass(w http.ResponseWriter, r *http.Request) {
+	statusCode := 200
+	bearerToken, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		fmt.Printf("Couldn't get bearer token: %s", err)
+		w.WriteHeader(401)
+		return
+	}
+	valid, err := auth.ValidateJWT(bearerToken, cfg.JWTSecret)
+	if err != nil {
+		log.Printf("Invalid token: %s", err)
+		w.WriteHeader(401)
+		return
+	}
+
+	type newuserinfo struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	decoder := json.NewDecoder(r.Body)
+	param := newuserinfo{}
+	err = decoder.Decode(&param)
+	if err != nil {
+		fmt.Printf("Could not decode json: %s", err)
+		w.WriteHeader(401)
+		return
+
+	}
+	newPass, err := auth.HashPassword(param.Password)
+	if err != nil {
+		fmt.Printf("Password could not be hased: %s", err)
+		w.WriteHeader(401)
+		return
+	}
+
+	updatedUser, err := cfg.dbQueries.UserPassAndEmailUpdate(r.Context(), database.UserPassAndEmailUpdateParams{valid, param.Email, newPass})
+	if err != nil {
+		fmt.Printf("Could not update user info: %s", err)
+		w.WriteHeader(401)
+		return
+	}
+	data, err := json.Marshal(User{
+		ID:        updatedUser.ID,
+		CreatedAt: updatedUser.CreatedAt,
+		UpdatedAt: time.Now(),
+		Email:     updatedUser.Email,
+	})
+	if err != nil {
+		fmt.Printf("Error encoding json: %s", err)
+		w.WriteHeader(401)
+
+		return
+
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	w.Write(data)
+}
+
 func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cfg.fileserverHits.Add(1)
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (cfg *apiConfig) deleteChirp(w http.ResponseWriter, r *http.Request) {
+	statusCode := 204
+	bearerToken, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		fmt.Printf("Couldn't get bearer token: %s", err)
+		w.WriteHeader(401)
+		return
+	}
+	valid, err := auth.ValidateJWT(bearerToken, cfg.JWTSecret)
+	if err != nil {
+		log.Printf("User not logged in: %s", err)
+
+		w.WriteHeader(401)
+		return
+	}
+	idString := r.PathValue("chirpID")
+	getChirpUUID, err := uuid.Parse(idString)
+	if err != nil {
+		log.Printf("Invalid value: %s", err)
+		w.WriteHeader(401)
+		return
+	}
+	getChirp, err := cfg.dbQueries.GetChirp(r.Context(), getChirpUUID)
+	if err != nil {
+		fmt.Printf("Chirp doesn't exist or invalid id: %s", err)
+		w.WriteHeader(404)
+		return
+	}
+	if valid != getChirp.UserID {
+		fmt.Printf("User not authenticated: %s", err)
+		w.WriteHeader(403)
+		return
+	}
+
+	err = cfg.dbQueries.DeleteChirp(r.Context(), database.DeleteChirpParams{getChirpUUID, valid})
+	if err != nil {
+		fmt.Printf("Could not delete chirp: %s", err)
+		w.WriteHeader(404)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+}
+
+func (cfg *apiConfig) postUpgradeToRed(w http.ResponseWriter, r *http.Request) {
+	statusCode := 204
+	authHead, err := auth.GetAPIKey(r.Header)
+	if err != nil {
+		fmt.Printf("malformed or invalid header: %s", err)
+		w.WriteHeader(401)
+		return
+	}
+
+	if authHead != cfg.PolkaKey {
+		w.WriteHeader(401)
+		return
+	}
+
+	type event struct {
+		Event string `json:"event"`
+		Data  struct {
+			UserID uuid.UUID `json:"user_id"`
+		} `json:"data"`
+	}
+	params := event{}
+	decoder := json.NewDecoder(r.Body)
+	err = decoder.Decode(&params)
+	if err != nil {
+		fmt.Printf("Error decoding json body: %s", err)
+		w.WriteHeader(404)
+		return
+	}
+
+	if params.Event != "user.upgraded" {
+		fmt.Printf("Not the right type of event")
+		w.WriteHeader(204)
+		return
+	} else {
+		err := cfg.dbQueries.UpgradeUserToRed(r.Context(), params.Data.UserID)
+		if err != nil {
+			fmt.Printf("Failed to upgrade user: %s", err)
+			w.WriteHeader(404)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(statusCode)
+	}
 }
 
 func (cfg *apiConfig) reqCount(w http.ResponseWriter, r *http.Request) {

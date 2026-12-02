@@ -21,6 +21,7 @@ type apiConfig struct {
 	dbQueries *database.Queries
 	Platform  string
 	JWTSecret string
+	PolkaKey  string
 }
 
 type User struct {
@@ -30,6 +31,7 @@ type User struct {
 	Email        string    `json:"email"`
 	Token        string    `json:"token"`
 	RefreshToken string    `json:"refresh_token"`
+	IsChirpyRed  bool      `json:"is_chirpy_red"`
 }
 
 func main() {
@@ -43,7 +45,8 @@ func main() {
 	}
 	dbQueries := database.New(db)
 	platform := os.Getenv("PLATFORM")
-	cfg := &apiConfig{dbQueries: dbQueries, Platform: platform, JWTSecret: os.Getenv("JWT_SECRET")}
+	polkaKey := os.Getenv("POLKA_KEY")
+	cfg := &apiConfig{dbQueries: dbQueries, Platform: platform, JWTSecret: os.Getenv("JWT_SECRET"), PolkaKey: polkaKey}
 	mux := http.NewServeMux()
 	mux.Handle("/app/", http.StripPrefix("/app", cfg.middlewareMetricsInc(http.FileServer(http.Dir("./")))))
 	mux.HandleFunc("GET /api/healthz", readinessEndpoint)
@@ -59,6 +62,9 @@ func main() {
 	mux.HandleFunc("POST /api/refresh", cfg.postRefresh)
 
 	mux.HandleFunc("POST /api/revoke", cfg.postRevoke)
+	mux.HandleFunc("PUT /api/users", cfg.putUserEmailAndPass)
+	mux.HandleFunc("DELETE /api/chirps/{chirpID}", cfg.deleteChirp)
+	mux.HandleFunc("POST /api/polka/webhooks", cfg.postUpgradeToRed)
 
 	s := &http.Server{
 		Addr:         ":8080",

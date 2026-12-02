@@ -85,3 +85,17 @@ func MakeRefreshToken() string {
 	hexString := hex.EncodeToString(key)
 	return hexString
 }
+
+func GetAPIKey(headers http.Header) (string, error) {
+	authHeader := headers.Get("Authorization")
+	polka, ok := strings.CutPrefix(authHeader, "ApiKey ")
+
+	if !ok {
+		return "", errors.New("malformed authorization header")
+	}
+	polka = strings.TrimSpace(polka)
+	if polka == "" {
+		return "", errors.New("empty bearer token")
+	}
+	return polka, nil
+}
