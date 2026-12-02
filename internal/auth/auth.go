@@ -1,7 +1,12 @@
 package auth
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/alexedwards/argon2id"
@@ -45,16 +50,38 @@ func MakeJWT(userID uuid.UUID, tokenSecret string, expiresIn time.Duration) (str
 func ValidateJWT(tokenString, tokenSecret string) (uuid.UUID, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &jwt.RegisteredClaims{}, func(t *jwt.Token) (any, error) {
 		return []byte(tokenSecret), nil
-	}, jwt.WithLeeway(5*time.Second))
+	})
 	if err != nil {
 		return uuid.Nil, err
 	} else if claims, ok := token.Claims.(*jwt.RegisteredClaims); ok {
 		id, err := uuid.Parse(claims.Subject)
 		if err != nil {
-			fmt.Printf("invalid subject: %s", err)
-			return uuid.Nil, nil
+			return uuid.Nil, fmt.Errorf("invalid subject: %w", err)
 		}
 		return id, nil
 	}
-	return uuid.Nil, nil
+	return uuid.Nil, errors.New("invalid token claims")
+}
+
+func GetBearerToken(headers http.Header) (string, error) {
+	authHeader := headers.Get("Authorization")
+	token, ok := strings.CutPrefix(authHeader, "Bearer ")
+	if !ok {
+		return "", errors.New("malformed authorization header")
+	}
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return "", errors.New("empty bearer token")
+	}
+	return token, nil
+}
+
+func MakeRefreshToken() string {
+	key := make([]byte, 32)
+	_, err := rand.Read(key)
+	if err != nil {
+		return ""
+	}
+	hexString := hex.EncodeToString(key)
+	return hexString
 }

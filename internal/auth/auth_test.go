@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
@@ -46,5 +47,19 @@ func TestExpiredToken(t *testing.T) {
 	_, err = ValidateJWT(token, "test-secret")
 	if err == nil {
 		t.Errorf("expected an error got nil")
+	}
+}
+
+func TestGetBearerToken(t *testing.T) {
+	token := "sufeof,fdsap,fgs.dfa.fdsadhsfodsah"
+	header := make(http.Header, 0)
+	header.Add("Authorization", "Bearer "+token)
+
+	got, err := GetBearerToken(header)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != token {
+		t.Errorf("got %q, want %q", got, token)
 	}
 }

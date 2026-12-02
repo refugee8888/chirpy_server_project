@@ -23,19 +23,35 @@ func readinessEndpoint(w http.ResponseWriter, r *http.Request) {
 
 func (cfg *apiConfig) postChirp(w http.ResponseWriter, r *http.Request) {
 	type sendChirp struct {
-		Message string    `json:"body"`
-		UserId  uuid.UUID `json:"user_id"`
+		Message string `json:"body"`
+	}
+	statusCode := 201
+
+	bearerToken, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		log.Printf("Couldn't fetch token: %s", err)
+
+		w.WriteHeader(401)
+		return
 	}
 
-	statusCode := 201
 	decoder := json.NewDecoder(r.Body)
 	params := sendChirp{}
-	err := decoder.Decode(&params)
+
+	err = decoder.Decode(&params)
 	if err != nil {
 		log.Printf("Error decoding parameters: %s", err)
 		w.WriteHeader(500)
 		return
 	}
+	id, err := auth.ValidateJWT(bearerToken, cfg.JWTSecret)
+	if err != nil {
+		log.Printf("Invalid token: %s", err)
+		w.WriteHeader(401)
+
+		return
+	}
+
 	if len(params.Message) > 140 {
 		statusCode = 400
 		w.WriteHeader(statusCode)
@@ -50,9 +66,9 @@ func (cfg *apiConfig) postChirp(w http.ResponseWriter, r *http.Request) {
 	}
 	cleaned := profaneCheck(params.Message)
 
-	chirp, err := cfg.dbQueries.CreateChirp(r.Context(), database.CreateChirpParams{cleaned, params.UserId})
+	chirp, err := cfg.dbQueries.CreateChirp(r.Context(), database.CreateChirpParams{cleaned, id})
 	if err != nil {
-		w.WriteHeader(500)
+		w.WriteHeader(401)
 
 		return
 	}
@@ -227,12 +243,6 @@ func (cfg *apiConfig) handlerLoginUser(w http.ResponseWriter, r *http.Request) {
 
 	err := decoder.Decode(&param)
 	if err != nil {
-		log.Printf("Error decoding parameters: %s", err)
-		w.WriteHeader(500)
-		return
-
-	}
-	if err != nil {
 		log.Printf("Password encryption error: %s", err)
 		w.WriteHeader(400)
 		return
@@ -252,12 +262,27 @@ func (cfg *apiConfig) handlerLoginUser(w http.ResponseWriter, r *http.Request) {
 
 	}
 	if checked {
+		token, err := auth.MakeJWT(user.ID, cfg.JWTSecret, 1*time.Hour)
+		if err != nil {
+			log.Printf("Error crating login token: %s", err)
+			w.WriteHeader(401)
+			return
+		}
+		rToken := auth.MakeRefreshToken()
+		refreshToken, err := cfg.dbQueries.CreateRefreshToken(r.Context(), database.CreateRefreshTokenParams{rToken, user.ID, time.Now().Add(60 * 24 * time.Hour)})
+		if err != nil {
+			log.Printf("Error creating refresh toke: %s", err)
+			w.WriteHeader(401)
+			return
+		}
 
 		data, err := json.Marshal(User{
-			ID:        user.ID,
-			CreatedAt: user.CreatedAt,
-			UpdatedAt: user.UpdatedAt,
-			Email:     user.Email,
+			ID:           user.ID,
+			CreatedAt:    user.CreatedAt,
+			UpdatedAt:    user.UpdatedAt,
+			Email:        user.Email,
+			Token:        token,
+			RefreshToken: refreshToken.Token,
 		})
 		if err != nil {
 			log.Printf("Error marshalling JSON: %s", err)
@@ -273,6 +298,62 @@ func (cfg *apiConfig) handlerLoginUser(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
+}
+
+func (cfg *apiConfig) postRefresh(w http.ResponseWriter, r *http.Request) {
+	statusCode := 200
+	bearerToken, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		fmt.Printf("invalid bearer token: %s", err)
+		w.WriteHeader(401)
+		return
+	}
+	query, err := cfg.dbQueries.GetUserFromRefreshToken(r.Context(), bearerToken)
+	if err != nil {
+		fmt.Printf("Could not fetch token: %s", err)
+		w.WriteHeader(401)
+		return
+
+	}
+	type Token struct {
+		Token string `json:"token"`
+	}
+	jwtCreated, err := auth.MakeJWT(query.UserID, cfg.JWTSecret, 60*time.Hour)
+	if err != nil {
+		fmt.Printf("Error creating token: %s", err)
+		w.WriteHeader(401)
+		return
+	}
+	data, err := json.Marshal(Token{Token: jwtCreated})
+	if err != nil {
+		fmt.Printf("Error encoding json: %s", err)
+		w.WriteHeader(401)
+		return
+
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	w.Write(data)
+}
+
+func (cfg *apiConfig) postRevoke(w http.ResponseWriter, r *http.Request) {
+	statusCode := 204
+	bearerToken, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		fmt.Printf("invalid bearer token: %s", err)
+		w.WriteHeader(401)
+		return
+	}
+	err = cfg.dbQueries.RevokeRefreshToken(r.Context(), bearerToken)
+	if err != nil {
+		fmt.Printf("Query could not be made: %s", err)
+		w.WriteHeader(401)
+		return
+
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
 }
 
 func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {

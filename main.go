@@ -20,13 +20,16 @@ type apiConfig struct {
 
 	dbQueries *database.Queries
 	Platform  string
+	JWTSecret string
 }
 
 type User struct {
-	ID        uuid.UUID `json:"id"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-	Email     string    `json:"email"`
+	ID           uuid.UUID `json:"id"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	Email        string    `json:"email"`
+	Token        string    `json:"token"`
+	RefreshToken string    `json:"refresh_token"`
 }
 
 func main() {
@@ -40,7 +43,7 @@ func main() {
 	}
 	dbQueries := database.New(db)
 	platform := os.Getenv("PLATFORM")
-	cfg := &apiConfig{dbQueries: dbQueries, Platform: platform}
+	cfg := &apiConfig{dbQueries: dbQueries, Platform: platform, JWTSecret: os.Getenv("JWT_SECRET")}
 	mux := http.NewServeMux()
 	mux.Handle("/app/", http.StripPrefix("/app", cfg.middlewareMetricsInc(http.FileServer(http.Dir("./")))))
 	mux.HandleFunc("GET /api/healthz", readinessEndpoint)
@@ -53,6 +56,9 @@ func main() {
 	mux.HandleFunc("GET /api/chirps", cfg.getChirps)
 	mux.HandleFunc("GET /api/chirps/{chirpID}", cfg.getChirp)
 	mux.HandleFunc("POST /api/login", cfg.handlerLoginUser)
+	mux.HandleFunc("POST /api/refresh", cfg.postRefresh)
+
+	mux.HandleFunc("POST /api/revoke", cfg.postRevoke)
 
 	s := &http.Server{
 		Addr:         ":8080",
