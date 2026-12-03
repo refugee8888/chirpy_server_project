@@ -95,7 +95,7 @@ func GetAPIKey(headers http.Header) (string, error) {
 	}
 	polka = strings.TrimSpace(polka)
 	if polka == "" {
-		return "", errors.New("empty bearer token")
+		return "", errors.New("empty api key")
 	}
 	return polka, nil
 }

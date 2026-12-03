@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -99,6 +100,20 @@ func (cfg *apiConfig) postChirp(w http.ResponseWriter, r *http.Request) {
 
 func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
 	statusCode := 200
+	authorIDParam := r.URL.Query().Get("author_id")
+	sortParam := r.URL.Query().Get("sort")
+
+	var authorID uuid.UUID
+	if authorIDParam != "" {
+		var err error
+		authorID, err = uuid.Parse(authorIDParam)
+		if err != nil {
+			fmt.Printf("Error parsing query value: %s", err)
+			w.WriteHeader(404)
+			return
+		}
+	}
+
 	type structChirp struct {
 		ID        uuid.UUID `json:"id"`
 		CreatedAt time.Time `json:"created_at"`
@@ -106,7 +121,7 @@ func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
 		Body      string    `json:"body"`
 		UserID    uuid.UUID `json:"user_id"`
 	}
-	chirpsHolder := make([]structChirp, 0)
+
 	allChirps, err := cfg.dbQueries.GetChirps(r.Context())
 	if err != nil {
 		log.Printf("Failed to retrieve chirs: %s", err)
@@ -114,10 +129,24 @@ func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	chirpsHolder := make([]structChirp, 0)
 	for _, v := range allChirps {
+		if authorIDParam != "" && v.UserID != authorID {
+			continue
+		}
 		chirpsHolder = append(chirpsHolder, structChirp{
 			ID: v.ID, CreatedAt: v.CreatedAt,
 			UpdatedAt: v.UpdatedAt, Body: v.Body, UserID: v.UserID,
+		})
+	}
+
+	if sortParam == "desc" {
+		sort.Slice(chirpsHolder, func(i, j int) bool {
+			return chirpsHolder[i].CreatedAt.After(chirpsHolder[j].CreatedAt)
+		})
+	} else {
+		sort.Slice(chirpsHolder, func(i, j int) bool {
+			return chirpsHolder[i].CreatedAt.Before(chirpsHolder[j].CreatedAt)
 		})
 	}
 
@@ -127,6 +156,7 @@ func (cfg *apiConfig) getChirps(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 	w.Write(data)
